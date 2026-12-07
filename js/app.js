@@ -1225,16 +1225,13 @@ const wallpaperInputEl = document.getElementById('rgb-wallpaper-input');
 const wallpaperPreviewEl = document.getElementById('wallpaper-preview');
 
 function boostColorForLed(r, g, b) {
-  // Mild saturation boost (1.25x) + sRGB -> linear LED gamma (2.2) so JPG mid-tones don't wash out on PWM LEDs
+  // Keep app state (customMap) in sRGB so the monitor preview is never double-gamma'd;
+  // hardware drivers convert sRGB -> linear PWM at the LED output boundary.
   const avg = (r + g + b) / 3;
   const sat = 1.25;
-  const toLed = (v) => {
-    const n = Math.max(0, Math.min(255, avg + (v - avg) * sat)) / 255;
-    return n <= 0 ? 0 : Math.round(Math.pow(n, 2.2) * 255);
-  };
-  const nr = toLed(r);
-  const ng = toLed(g);
-  const nb = toLed(b);
+  const nr = Math.max(0, Math.min(255, Math.round(avg + (r - avg) * sat)));
+  const ng = Math.max(0, Math.min(255, Math.round(avg + (g - avg) * sat)));
+  const nb = Math.max(0, Math.min(255, Math.round(avg + (b - avg) * sat)));
   return (
     '#' +
     nr.toString(16).padStart(2, '0') +
