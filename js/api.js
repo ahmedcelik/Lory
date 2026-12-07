@@ -368,6 +368,7 @@ export function createLoryApi(bridge) {
             accent: raw.accent ?? null,
             sub: raw.sub ?? null,
             homing: Boolean(raw.homing),
+            type: raw.type ?? null,
             matrix: Array.isArray(raw.matrix) ? raw.matrix : null,
             ledIndex: Number.isFinite(Number(raw.ledIndex)) ? Number(raw.ledIndex) : i,
           });

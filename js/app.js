@@ -313,54 +313,85 @@ function renderKeyboard() {
     const displayLabel = override?.label ?? key.label;
     const displaySub = override ? (override.sub ?? null) : key.sub;
 
+    const isWheel = key.type === 'knob' || key.type === 'wheel';
     const el = document.createElement('div');
-    el.className = 'key';
+    el.className = isWheel ? 'key key-wheel' : 'key';
     el.dataset.code = key.code;
     if (key.accent) el.classList.add(`accent-${key.accent}`);
-    if (displayLabel.length > 1) el.classList.add('label-long');
+    if (!isWheel && displayLabel.length > 1) el.classList.add('label-long');
 
-    el.style.left = `${key.x * u}px`;
-    el.style.top = `${key.y * u}px`;
-    el.style.width = `${key.w * u - gap}px`;
-    el.style.height = `${key.h * u - gap}px`;
+    if (isWheel) {
+      const boxW = key.w * u - gap;
+      const boxH = key.h * u - gap;
+      const size = Math.min(boxW, boxH);
+      el.style.left = `${key.x * u + (boxW - size) / 2}px`;
+      el.style.top = `${key.y * u + (boxH - size) / 2}px`;
+      el.style.width = `${size}px`;
+      el.style.height = `${size}px`;
+    } else {
+      el.style.left = `${key.x * u}px`;
+      el.style.top = `${key.y * u}px`;
+      el.style.width = `${key.w * u - gap}px`;
+      el.style.height = `${key.h * u - gap}px`;
+    }
 
     const led = document.createElement('div');
     led.className = 'key-led';
 
-    // True 3D keycap body (moves along real Z-axis)
+    // True 3D keycap body (or generic cylindrical rotary wheel)
     const body = document.createElement('div');
-    body.className = 'key-body';
+    body.className = isWheel ? 'key-body wheel-body' : 'key-body';
 
-    // 4 real 3D keycap side walls
-    for (const side of ['s', 'n', 'w', 'e']) {
-      const wall = document.createElement('div');
-      wall.className = `kw kw-${side}`;
-      body.appendChild(wall);
+    if (isWheel) {
+      const cap = document.createElement('div');
+      cap.className = 'key-face wheel-cap';
+      const notch = document.createElement('span');
+      notch.className = 'wheel-notch';
+      cap.appendChild(notch);
+      body.appendChild(cap);
+
+      let wheelDeg = 0;
+      el.addEventListener('wheel', (e) => {
+        e.preventDefault();
+        const dir = e.deltaY < 0 ? 1 : -1;
+        wheelDeg += dir * 24;
+        cap.style.setProperty('--wheel-deg', `${wheelDeg}deg`);
+        sound.playClick(true);
+        if (lastKeyReadoutEl) lastKeyReadoutEl.textContent = `${displayLabel} ${dir > 0 ? '↻' : '↺'}`;
+      }, { passive: false });
+    } else {
+      // 4 real 3D keycap side walls
+      for (const side of ['s', 'n', 'w', 'e']) {
+        const wall = document.createElement('div');
+        wall.className = `kw kw-${side}`;
+        body.appendChild(wall);
+      }
+
+      // Sculpted top face with top-left double-shot legends
+      const face = document.createElement('div');
+      face.className = 'key-face';
+
+      if (displaySub) {
+        const subEl = document.createElement('span');
+        subEl.className = 'key-sub';
+        subEl.textContent = displaySub;
+        face.appendChild(subEl);
+      }
+
+      const charEl = document.createElement('span');
+      charEl.className = 'key-char';
+      charEl.textContent = displayLabel;
+      face.appendChild(charEl);
+
+      if (key.homing) {
+        const homing = document.createElement('span');
+        homing.className = 'key-homing';
+        face.appendChild(homing);
+      }
+
+      body.appendChild(face);
     }
 
-    // Sculpted top face with top-left double-shot legends
-    const face = document.createElement('div');
-    face.className = 'key-face';
-
-    if (displaySub) {
-      const subEl = document.createElement('span');
-      subEl.className = 'key-sub';
-      subEl.textContent = displaySub;
-      face.appendChild(subEl);
-    }
-
-    const charEl = document.createElement('span');
-    charEl.className = 'key-char';
-    charEl.textContent = displayLabel;
-    face.appendChild(charEl);
-
-    if (key.homing) {
-      const homing = document.createElement('span');
-      homing.className = 'key-homing';
-      face.appendChild(homing);
-    }
-
-    body.appendChild(face);
     el.appendChild(led);
     el.appendChild(body);
 
@@ -1169,7 +1200,6 @@ if (btnDriverClearEl) {
   });
 }
 
-// Auto-restore user's saved external drivers on boot
 (async function restoreExternalDrivers() {
   const saved = readSavedDrivers();
   if (btnDriverClearEl) btnDriverClearEl.hidden = saved.length === 0;
@@ -1185,3 +1215,112 @@ if (btnDriverClearEl) {
     }
   }
 })();
+
+// ==========================================================================
+// Wallpaper-to-Per-Key RGB Mapper ("Use Wallpaper Colors")
+// ==========================================================================
+
+const btnWallpaperEl = document.getElementById('btn-rgb-wallpaper');
+const wallpaperInputEl = document.getElementById('rgb-wallpaper-input');
+const wallpaperPreviewEl = document.getElementById('wallpaper-preview');
+
+function boostColorForLed(r, g, b) {
+  // Mild saturation boost (1.25x) + sRGB -> linear LED gamma (2.2) so JPG mid-tones don't wash out on PWM LEDs
+  const avg = (r + g + b) / 3;
+  const sat = 1.25;
+  const toLed = (v) => {
+    const n = Math.max(0, Math.min(255, avg + (v - avg) * sat)) / 255;
+    return n <= 0 ? 0 : Math.round(Math.pow(n, 2.2) * 255);
+  };
+  const nr = toLed(r);
+  const ng = toLed(g);
+  const nb = toLed(b);
+  return (
+    '#' +
+    nr.toString(16).padStart(2, '0') +
+    ng.toString(16).padStart(2, '0') +
+    nb.toString(16).padStart(2, '0')
+  );
+}
+
+function applyWallpaperToPerKey(img) {
+  const layout = LAYOUTS[appState.layoutId];
+  if (!layout || !Array.isArray(layout.keys) || !layout.keys.length) return;
+
+  const cw = 160;
+  const ch = 90;
+  const canvas = document.createElement('canvas');
+  canvas.width = cw;
+  canvas.height = ch;
+  const ctx2d = canvas.getContext('2d', { willReadFrequently: true });
+  ctx2d.drawImage(img, 0, 0, cw, ch);
+  const pixels = ctx2d.getImageData(0, 0, cw, ch).data;
+
+  const wU = Math.max(1, layout.widthU || 1);
+  const hU = Math.max(1, layout.heightU || 1);
+  const newMap = {};
+
+  for (const key of layout.keys) {
+    const nx = Math.max(0, Math.min(0.999, (key.x + (key.w || 1) / 2) / wU));
+    const ny = Math.max(0, Math.min(0.999, (key.y + (key.h || 1) / 2) / hU));
+    const cx = Math.floor(nx * cw);
+    const cy = Math.floor(ny * ch);
+    let rSum = 0, gSum = 0, bSum = 0, count = 0;
+    for (let dy = -2; dy <= 2; dy++) {
+      const py = cy + dy;
+      if (py < 0 || py >= ch) continue;
+      for (let dx = -2; dx <= 2; dx++) {
+        const px = cx + dx;
+        if (px < 0 || px >= cw) continue;
+        const off = (py * cw + px) * 4;
+        rSum += pixels[off];
+        gSum += pixels[off + 1];
+        bSum += pixels[off + 2];
+        count++;
+      }
+    }
+    if (count > 0) {
+      newMap[key.code] = boostColorForLed(rSum / count, gSum / count, bSum / count);
+    }
+  }
+
+  // Switch to Per-Key Paint (custom) and push full mapped colors immediately to hardware
+  rgb.clearCustom();
+  for (const [code, hex] of Object.entries(newMap)) {
+    rgb.setCustomKey(code, hex);
+  }
+  rgb.updateState({ mode: 'custom' });
+  syncRgbUiFromState();
+  saveProfile();
+  if (hid.isConnected()) {
+    hid.sendRgbSync(rgb.state);
+  }
+}
+
+if (btnWallpaperEl && wallpaperInputEl) {
+  btnWallpaperEl.addEventListener('click', () => wallpaperInputEl.click());
+  wallpaperInputEl.addEventListener('change', () => {
+    const file = wallpaperInputEl.files?.[0];
+    if (!file) return;
+    const objUrl = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      try {
+        applyWallpaperToPerKey(img);
+        if (wallpaperPreviewEl) {
+          wallpaperPreviewEl.style.backgroundImage = `url("${objUrl}")`;
+          wallpaperPreviewEl.classList.add('has-img');
+        }
+        btnWallpaperEl.title = `Wallpaper mapped: ${file.name}`;
+      } finally {
+        // Keep objUrl briefly if preview uses it; revoke previous on next load
+      }
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(objUrl);
+      hid.log('ERR', `Could not read image "${file.name}"`);
+    };
+    img.src = objUrl;
+    wallpaperInputEl.value = '';
+  });
+}
